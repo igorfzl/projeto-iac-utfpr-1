@@ -1,0 +1,7 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+*.img
+*.qcow2
+*.iso
+.terraform.lock.hcl

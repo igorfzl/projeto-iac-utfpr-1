@@ -1,0 +1,149 @@
+---
+- name: Configurar Servidor de Banco de Dados MariaDB
+  hosts: dbservers
+  become: true
+  vars:
+    db_password: "{{ 'utfpr2026' }}"
+  tasks:
+    - name: Instalar MariaDB e biblioteca Python PyMySQL
+      ansible.builtin.apt:
+        name:
+          - mariadb-server
+          - python3-pymysql
+        state: present
+        update_cache: true
+        lock_timeout: 600
+
+    - name: Permitir conexoes remotas no MariaDB
+      ansible.builtin.lineinfile:
+        path: /etc/mysql/mariadb.conf.d/50-server.cnf
+        regexp: '^bind-address\s*='
+        line: 'bind-address = 0.0.0.0'
+      notify: Reiniciar MariaDB
+
+    - name: Garantir que o servico MariaDB esteja ativo e habilitado
+      ansible.builtin.systemd:
+        name: mariadb
+        state: started
+        enabled: true
+
+    - name: Criar banco de dados da aplicacao
+      community.mysql.mysql_db:
+        name: utfpr_db
+        state: present
+        login_unix_socket: /var/run/mysqld/mysqld.sock
+
+    - name: Criar usuario da aplicacao com acesso pela rede privada
+      community.mysql.mysql_user:
+        name: app_user
+        password: "{{ db_password }}"
+        host: "%"
+        priv: "utfpr_db.*:ALL"
+        state: present
+        login_unix_socket: /var/run/mysqld/mysqld.sock
+
+  handlers:
+    - name: Reiniciar MariaDB
+      ansible.builtin.systemd:
+        name: mariadb
+        state: restarted
+
+- name: Configurar Servidor de Aplicacao Flask
+  hosts: appservers
+  become: true
+  tasks:
+    - name: Instalar Python Flask e PyMySQL
+      ansible.builtin.apt:
+        name:
+          - python3-flask
+          - python3-pymysql
+        state: present
+        update_cache: true
+        lock_timeout: 600
+
+    - name: Garantir que o usuario da aplicacao exista
+      ansible.builtin.user:
+        name: ubuntu
+        shell: /bin/bash
+        state: present
+
+    - name: Criar diretorio da aplicacao
+      ansible.builtin.file:
+        path: /opt/webapp
+        state: directory
+        owner: ubuntu
+        group: ubuntu
+        mode: '0755'
+
+    - name: Copiar codigo da aplicacao web
+      ansible.builtin.copy:
+        src: files/app.py
+        dest: /opt/webapp/app.py
+        owner: ubuntu
+        group: ubuntu
+        mode: '0644'
+      notify: Reiniciar WebApp
+
+    - name: Configurar servico systemd da aplicacao
+      ansible.builtin.template:
+        src: files/webapp.service.j2
+        dest: /etc/systemd/system/webapp.service
+        mode: '0644'
+      notify: Reiniciar WebApp
+
+    - name: Iniciar e habilitar servico webapp no boot
+      ansible.builtin.systemd:
+        name: webapp
+        daemon_reload: true
+        state: started
+        enabled: true
+
+  handlers:
+    - name: Reiniciar WebApp
+      ansible.builtin.systemd:
+        name: webapp
+        daemon_reload: true
+        state: restarted
+
+- name: Configurar Proxy Reverso Nginx
+  hosts: proxyservers
+  become: true
+  tasks:
+    - name: Instalar Nginx
+      ansible.builtin.apt:
+        name: nginx
+        state: present
+        update_cache: true
+        lock_timeout: 600
+
+    - name: Remover configuracao padrao do Nginx
+      ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+      notify: Reiniciar Nginx
+
+    - name: Configurar proxy reverso encaminhando porta 80 para app01:8080
+      ansible.builtin.template:
+        src: files/nginx_proxy.conf.j2
+        dest: /etc/nginx/sites-available/webapp_proxy
+        mode: '0644'
+      notify: Reiniciar Nginx
+
+    - name: Habilitar site do proxy reverso
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/webapp_proxy
+        dest: /etc/nginx/sites-enabled/webapp_proxy
+        state: link
+      notify: Reiniciar Nginx
+
+    - name: Garantir que o Nginx esteja ativo e habilitado
+      ansible.builtin.systemd:
+        name: nginx
+        state: started
+        enabled: true
+
+  handlers:
+    - name: Reiniciar Nginx
+      ansible.builtin.systemd:
+        name: nginx
+        state: restarted

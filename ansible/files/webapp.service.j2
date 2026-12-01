@@ -1,0 +1,16 @@
+[Unit]
+Description=Aplicacao Web Flask UTFPR
+After=network.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/opt/webapp
+Environment="DB_HOST={{ db_host }}"
+Environment="DB_USER=app_user"
+Environment="DB_PASS=utfpr2026"
+Environment="DB_NAME=utfpr_db"
+ExecStart=/usr/bin/python3 /opt/webapp/app.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
